@@ -59,6 +59,126 @@ TEST(StagingTest, AddExistingTargetStagesWithoutClearingSyncedHash) {
     EXPECT_EQ(*staged, std::vector<std::string>{"index.html"});
 }
 
+TEST(StagingTest, AddMultipleFilesStagesEachWithItsOwnChain) {
+    Project p;
+    p.write("index.html", "<p>Hello</p>");
+    p.write("app.js", "console.log('hello')");
+    p.write("style.css", "body {}");
+
+    AppContext ctx;
+    ctx.root = p.root;
+    p.save(ctx.deploy_config);
+
+    ASSERT_EQ(utx::app::use_case::AddCommand(ctx).execute({
+        "utx", "add",
+        (p.root / "index.html").string(),
+        (p.root / "app.js").string(),
+        (p.root / "style.css").string()
+    }), 0);
+
+    utx::app::infrastructure::deploy::DeployConfigManager manager;
+    const auto config = manager.load_deploy_config(p.root);
+    ASSERT_TRUE(config.has_value());
+    ASSERT_EQ(config->targets.size(), 3U);
+    EXPECT_EQ(config->targets[0].path, "index.html");
+    EXPECT_EQ(config->targets[0].kind, TargetKind::Html);
+    EXPECT_EQ(config->targets[1].path, "app.js");
+    EXPECT_EQ(config->targets[1].kind, TargetKind::Js);
+    EXPECT_EQ(config->targets[2].path, "style.css");
+    EXPECT_EQ(config->targets[2].kind, TargetKind::Css);
+    EXPECT_FALSE(config->targets[0].chain.empty());
+    EXPECT_FALSE(config->targets[1].chain.empty());
+    EXPECT_FALSE(config->targets[2].chain.empty());
+    EXPECT_NE(config->targets[0].chain, config->targets[1].chain);
+    EXPECT_NE(config->targets[1].chain, config->targets[2].chain);
+
+    const auto staged = StagingManager::load(p.root);
+    ASSERT_TRUE(staged.has_value());
+    EXPECT_EQ(*staged, (std::vector<std::string>{
+        "index.html", "app.js", "style.css"
+    }));
+}
+
+TEST(StagingTest, MultiplePathsMayMixFilesAndDirectoriesWithoutDuplicates) {
+    Project p;
+    std::filesystem::create_directories(p.root / "assets");
+    p.write("index.html", "<p>Hello</p>");
+    p.write("assets/style.css", "body {}");
+    p.write("assets/ignored.css", "body {}");
+    p.write(".utxignore", "assets/ignored.css\n");
+
+    AppContext ctx;
+    ctx.root = p.root;
+    ctx.deploy_config.targets.push_back(DeployTarget{
+        .path = "index.html", .chain = "existing-chain",
+        .kind = TargetKind::Html, .last_synced_hash = "existing-hash"
+    });
+    p.save(ctx.deploy_config);
+    ctx.ignore_manager = utx::app::infrastructure::ignore::IgnoreManager{};
+
+    ASSERT_EQ(utx::app::use_case::AddCommand(ctx).execute({
+        "utx", "add",
+        (p.root / "index.html").string(),
+        (p.root / "assets").string(),
+        (p.root / "index.html").string()
+    }), 0);
+
+    utx::app::infrastructure::deploy::DeployConfigManager manager;
+    const auto config = manager.load_deploy_config(p.root);
+    ASSERT_TRUE(config.has_value());
+    ASSERT_EQ(config->targets.size(), 2U);
+    EXPECT_EQ(config->targets[0].chain, "existing-chain");
+    EXPECT_EQ(config->targets[0].last_synced_hash, "existing-hash");
+    EXPECT_EQ(config->targets[1].path, "assets/style.css");
+
+    const auto staged = StagingManager::load(p.root);
+    ASSERT_TRUE(staged.has_value());
+    EXPECT_EQ(*staged, (std::vector<std::string>{
+        "index.html", "assets/style.css"
+    }));
+}
+
+TEST(StagingTest, MissingPathInMultiAddLeavesManifestAndStagingUntouched) {
+    Project p;
+    p.write("index.html", "<p>Hello</p>");
+    AppContext ctx;
+    ctx.root = p.root;
+    p.save(ctx.deploy_config);
+
+    EXPECT_EQ(utx::app::use_case::AddCommand(ctx).execute({
+        "utx", "add",
+        (p.root / "index.html").string(),
+        (p.root / "missing.html").string()
+    }), 1);
+
+    utx::app::infrastructure::deploy::DeployConfigManager manager;
+    const auto config = manager.load_deploy_config(p.root);
+    ASSERT_TRUE(config.has_value());
+    EXPECT_TRUE(config->targets.empty());
+    const auto staged = StagingManager::load(p.root);
+    ASSERT_TRUE(staged.has_value());
+    EXPECT_TRUE(staged->empty());
+}
+
+TEST(StagingTest, ChainOptionRejectsMultiplePathsWithoutChanges) {
+    Project p;
+    p.write("a.html", "A");
+    p.write("b.html", "B");
+    AppContext ctx;
+    ctx.root = p.root;
+    p.save(ctx.deploy_config);
+
+    EXPECT_EQ(utx::app::use_case::AddCommand(ctx).execute({
+        "utx", "add", (p.root / "a.html").string(),
+        (p.root / "b.html").string(), "--chain", "same-chain"
+    }), 1);
+
+    utx::app::infrastructure::deploy::DeployConfigManager manager;
+    const auto config = manager.load_deploy_config(p.root);
+    ASSERT_TRUE(config.has_value());
+    EXPECT_TRUE(config->targets.empty());
+}
+
 TEST(StagingTest, NoStagingDoesNotDeployModifiedTrackedFiles) {
     Project p;
     p.write("index.html", "changed");
