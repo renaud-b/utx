@@ -17,7 +17,7 @@ curl https://raw.githubusercontent.com/renaud-b/utx/refs/heads/main/install.sh |
 ```bash
 utx init
 utx login <wallet_path>
-utx add <file>
+utx add <file1> [file2 ...]
 utx status
 utx deploy "message"
 ```
