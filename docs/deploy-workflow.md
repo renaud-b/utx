@@ -19,7 +19,7 @@ The node is also the authoritative implementation of content parsing, graph diff
 The normal project workflow is:
 
 ```text
-utx add <path>
+utx add <path> [<path> ...]
 edit files
 utx status
 utx deploy "message" [--force-snapshot]
