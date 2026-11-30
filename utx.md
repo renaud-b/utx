@@ -265,14 +265,14 @@ hash unless its chain or kind changed.
 ### `utx add`
 
 ```bash
-utx add <path> [--chain <id>] [--kind <kind>] [--force]
+utx add <path> [<path> ...] [--chain <id>] [--kind <kind>] [--force]
 ```
 
 Examples:
 
 ```bash
 utx add web/index.html
-utx add src/main.cpp
+utx add src/main.cpp src/utils.cpp
 utx add web/           # recursive add
 ```
 
