@@ -25,7 +25,7 @@ namespace utx::app::use_case {
         int execute(const std::vector<std::string>& args) override {
             if (args.size() < 3 || args[2] == "--help" || args[2] == "-h") {
                 LOG_THIS_INFO(
-                    "Usage: utx add <path> [--chain <id>] [--kind <kind>] [--force]");
+                    "Usage: utx add <path> [<path> ...] [--chain <id>] [--kind <kind>] [--force]");
                 LOG_THIS_INFO("  --chain <id>       : Specify the target chain ID (optional).");
                 LOG_THIS_INFO("  --kind <kind>      : Specify the target kind (Graph, Html, Js, Cpp, Css, Markdown, Artifact).");
                 LOG_THIS_INFO("  --force            : Force adding even if ignored by .utxignore.");
@@ -34,9 +34,9 @@ namespace utx::app::use_case {
             }
 
             bool force = false;
-
             std::optional<std::string> chain_opt;
             std::optional<domain::TargetKind> kind_opt;
+            std::vector<fs::path> target_paths;
 
             for (size_t i = 2; i < args.size(); ++i) {
                 if (args[i] == "--force") {
@@ -52,21 +52,38 @@ namespace utx::app::use_case {
                     );
                     return 1;
                 }
-                if (args[i] == "--chain" && i + 1 < args.size()) {
-                    chain_opt = args[++i];
-                    continue;
-                }
-                if (args[i] == "--kind" && i + 1 < args.size()) {
-                    const auto kind = args[++i];
-                    if (auto k = domain::parse_kind(kind)) {
-                        kind_opt = *k;
-                    } else {
-                        LOG_THIS_ERROR("Unknown target kind: {}", kind);
+                if (args[i] == "--chain" || args[i] == "--kind") {
+                    const auto option = args[i];
+                    if (i + 1 >= args.size() || args[i + 1].starts_with("--")) {
+                        LOG_THIS_ERROR("Missing value for {}.", option);
                         return 1;
                     }
+                    const auto value = args[++i];
+                    if (option == "--chain") {
+                        chain_opt = value;
+                    } else if (auto kind = domain::parse_kind(value)) {
+                        kind_opt = *kind;
+                    } else {
+                        LOG_THIS_ERROR("Unknown target kind: {}", value);
+                        return 1;
+                    }
+                    continue;
                 }
+                if (args[i].starts_with("--")) {
+                    LOG_THIS_ERROR("Unknown option: {}", args[i]);
+                    return 1;
+                }
+                target_paths.push_back(fs::absolute(args[i]));
             }
 
+            if (target_paths.empty()) {
+                LOG_THIS_ERROR("❌ No file or directory specified.");
+                return 1;
+            }
+            if (chain_opt && target_paths.size() != 1) {
+                LOG_THIS_ERROR("❌ --chain can only be used with a single file.");
+                return 1;
+            }
             if (kind_opt == domain::TargetKind::Go) {
                 LOG_THIS_ERROR(
                     "❌ Go deploys are not supported by the current V1 node deploy planner."
@@ -74,12 +91,29 @@ namespace utx::app::use_case {
                 return 1;
             }
 
-            fs::path target_path = fs::absolute(args[2]);
-            if (!fs::exists(target_path)) {
-                LOG_THIS_ERROR("❌ File not found: {}", target_path.string());
-                return 1;
+            // Validate every operand before changing the manifest or staging selection.
+            for (const auto& target_path : target_paths) {
+                if (!fs::exists(target_path)) {
+                    LOG_THIS_ERROR("❌ File not found: {}", target_path.string());
+                    return 1;
+                }
+                const auto relative = fs::relative(target_path, ctx_.root);
+                if (relative.empty() || *relative.begin() == "..") {
+                    LOG_THIS_ERROR("{}❌ Path must be inside the repository root.{}",
+                                   domain::color::red, domain::color::reset);
+                    return 1;
+                }
+                if (fs::is_directory(target_path) && chain_opt) {
+                    LOG_THIS_ERROR("{}❌ --chain cannot be used when adding a directory (each file needs its own chain).{}",
+                                   domain::color::red, domain::color::reset);
+                    return 1;
+                }
+                if (!fs::is_regular_file(target_path) && !fs::is_directory(target_path)) {
+                    LOG_THIS_ERROR("{}❌ Unsupported path type: {}{}", domain::color::red,
+                                   target_path.string(), domain::color::reset);
+                    return 1;
+                }
             }
-            LOG_THIS_INFO("Adding file: {}", target_path.string());
 
             const auto staged = infrastructure::deploy::StagingManager::load(ctx_.root);
             if (!staged) {
@@ -88,13 +122,6 @@ namespace utx::app::use_case {
             }
             auto staged_paths = *staged;
             const auto ignores = ctx_.ignore_manager.load_ignore_set(ctx_.root);
-
-            // Directory handling rule: --chain is only valid for single file
-            if (fs::is_directory(target_path) && chain_opt.has_value()) {
-                LOG_THIS_ERROR("{}❌ --chain cannot be used when adding a directory (each file needs its own chain).{}",
-                               utx::app::domain::color::red, utx::app::domain::color::reset);
-                return 1;
-            }
 
             size_t added = 0;
             size_t skipped_ignored = 0;
@@ -168,39 +195,32 @@ namespace utx::app::use_case {
                               domain::color::reset);
             };
 
-            if (target_path.string().find(fs::absolute(ctx_.root).string()) != 0) {
-                LOG_THIS_ERROR("{}❌ Path must be inside the repository root.{}",
-                               domain::color::red, domain::color::reset);
-                return 1;
-            }
+            for (const auto& target_path : target_paths) {
+                LOG_THIS_INFO("Adding path: {}", target_path.string());
+                if (fs::is_regular_file(target_path)) {
+                    add_one_file(target_path);
+                } else {
+                    // Walk recursively, skipping ignored dirs early
+                    for (fs::recursive_directory_iterator it(target_path), end; it != end; ++it) {
+                        const auto &entry = *it;
 
-            if (fs::is_regular_file(target_path)) {
-                add_one_file(target_path);
-            } else if (fs::is_directory(target_path)) {
-                // Walk recursively, skipping ignored dirs early
-                for (fs::recursive_directory_iterator it(target_path), end; it != end; ++it) {
-                    const auto &entry = *it;
+                        const auto rel = infrastructure::ignore::normalize_rel_path(fs::relative(entry.path(), ctx_.root).generic_string());
+                        const bool is_dir = entry.is_directory();
 
-                    const auto rel = infrastructure::ignore::normalize_rel_path(fs::relative(entry.path(), ctx_.root).generic_string());
-                    const bool is_dir = entry.is_directory();
+                        if (!force && ignores.is_ignored(rel, is_dir)) {
+                            if (is_dir) it.disable_recursion_pending();
+                            skipped_ignored++;
+                            continue;
+                        }
 
-                    if (!force && ignores.is_ignored(rel, is_dir)) {
-                        if (is_dir) it.disable_recursion_pending();
-                        skipped_ignored++;
-                        continue;
-                    }
-
-                    if (entry.is_regular_file()) {
-                        add_one_file(entry.path());
-                    } else {
-                        // sockets, symlinks, etc.
-                        if (!is_dir) skipped_non_regular++;
+                        if (entry.is_regular_file()) {
+                            add_one_file(entry.path());
+                        } else {
+                            // sockets, symlinks, etc.
+                            if (!is_dir) skipped_non_regular++;
+                        }
                     }
                 }
-            } else {
-                LOG_THIS_ERROR("{}❌ Unsupported path type: {}{}", domain::color::red, target_path.string(),
-                               domain::color::reset);
-                return 1;
             }
 
             if (unsupported_go > 0) {
