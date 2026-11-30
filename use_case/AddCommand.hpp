@@ -43,6 +43,10 @@ namespace utx::app::use_case {
                     force = true;
                     continue;
                 }
+                if (args[i] == "--debug") {
+                    // main.cpp already handles the global logging flag.
+                    continue;
+                }
                 if (args[i] == "--label" || args[i] == "--labels") {
                     LOG_THIS_ERROR(
                         "❌ Genesis labels are not supported by the current V1 node deploy protocol."
