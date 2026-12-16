@@ -53,7 +53,6 @@ add_executable(utx
         domain/graph/Graph.cpp
         domain/graph/GraphElement.cpp
         domain/graph/Action.cpp
-        infrastructure/languages/javascript/JsGenerator.cpp
         infrastructure/crypto/OpenSSLCryptoService.cpp
         infrastructure/deploy_config/DeployClient.cpp
         infrastructure/deploy_config/ArtifactPlanVerifier.hpp
@@ -93,7 +92,7 @@ if (BUILD_TESTING)
             tests/TestStaging.cpp
             tests/TestPull.cpp
             tests/TestPullIntegration.cpp
-            infrastructure/languages/javascript/JsGenerator.cpp
+            tests/TestRenderedSource.cpp
             tests/TestResetCommand.cpp
             tests/TestLoginCommand.cpp
             infrastructure/deploy_config/DeployClient.cpp
