@@ -150,8 +150,9 @@ private:
 
     static std::expected<infrastructure::content::crypto::SecretKey, std::string>
     read_secret_key(const std::string& path) {
-        const auto input = infrastructure::content::read_bounded_local_file(path, 67, true);
+        auto input = infrastructure::content::read_bounded_local_file(path, 67, true);
         if (!input) return std::unexpected(input.error());
+        WipeOnExit wipe_hex{*input};
         return infrastructure::content::crypto::parse_key_hex(*input);
     }
 
