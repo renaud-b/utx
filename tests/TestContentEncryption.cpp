@@ -75,7 +75,7 @@ json already_published_plan(const std::string& bytes, const std::string& sender)
 TEST(ContentEncryption, RawKeyRoundTripRandomNoncesAndNoPlaintextLeak) {
     auto key = crypto::random_key();
     ASSERT_TRUE(key.has_value());
-    const std::string plain("\x00\xff\x80hello\0world", 13);
+    const std::string plain("\x00\xff\x80hello\0world", 14);
     const auto first = crypto::encrypt_raw(plain, *key);
     const auto second = crypto::encrypt_raw(plain, *key);
     ASSERT_TRUE(first);
