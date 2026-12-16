@@ -20,6 +20,7 @@ utx login <wallet_path>
 utx add <file1> [file2 ...]
 utx status
 utx pull --dry-run  # preview remote changes without writing
+utx pull            # apply safe updates and restore missing files
 utx deploy "message"
 ```
 
