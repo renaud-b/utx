@@ -18,6 +18,13 @@ namespace utx::app::infrastructure::deploy {
 // endpoint. The Base64 wrapper is NEVER part of the signed payload.
 inline constexpr std::string_view kArtifactChunkPrefix =
     "urn:pi:artifact:chunk:v1:";
+inline constexpr std::string_view kContentArtifactChunkPrefix =
+    "urn:pi:artifact:content:chunk:v1:";
+
+inline bool is_artifact_chunk_payload(std::string_view payload) {
+    return payload.starts_with(kArtifactChunkPrefix) ||
+           payload.starts_with(kContentArtifactChunkPrefix);
+}
 inline constexpr std::size_t kMaxArtifactPayloadBytes = 64 * 1024;
 
 [[nodiscard]] inline std::expected<std::string, std::string>
@@ -28,7 +35,7 @@ decode_artifact_base64(const std::string& text) {
     const auto decoded = common::base64::decode(text);
     if (decoded.size() > kMaxArtifactPayloadBytes ||
         common::base64::encode(decoded) != text ||
-        !decoded.starts_with(kArtifactChunkPrefix)) {
+        !is_artifact_chunk_payload(decoded)) {
         return std::unexpected("Invalid or noncanonical artifact chunk Base64");
     }
     return decoded;
@@ -56,7 +63,7 @@ decode_planned_payload(const nlohmann::json& plan_tx) {
             return PlannedPayload{.bytes = *bytes, .artifact_binary = true};
         }
         const auto value = plan_tx.at("payload_data").get<std::string>();
-        if (value.starts_with(kArtifactChunkPrefix)) {
+        if (is_artifact_chunk_payload(value)) {
             return std::unexpected("Artifact chunk must use payload_data_b64");
         }
         return PlannedPayload{.bytes = value, .artifact_binary = false};
@@ -93,7 +100,7 @@ signed_transaction_from_json(const nlohmann::json& wire) {
             j["data"] = *bytes;  // In-memory only; never dump this raw JSON.
         } else if (j.contains("data") &&
                    j.at("data").is_string() &&
-                   j.at("data").get<std::string>().starts_with(kArtifactChunkPrefix)) {
+                   is_artifact_chunk_payload(j.at("data").get<std::string>())) {
             return std::unexpected("Artifact payload must use data_b64");
         }
         return j.get<utx::domain::model::SignedTransaction>();
