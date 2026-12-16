@@ -260,7 +260,9 @@ private:
         request.content = std::move(bytes);
         request.kind = "content-artifact";
         request.projectors = {"ContentArtifactProjector"};
-        request.file_path = std::filesystem::path(path).filename().string();
+        // Do not leak the original filename to the deploy planner when sealed.
+        request.file_path = o.encrypt ? "sealed-content" :
+            std::filesystem::path(path).filename().string();
         request.commit_message = "publish immutable content artifact";
         request.force_snapshot = false;
 
