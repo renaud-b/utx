@@ -223,6 +223,19 @@ TEST(ContentEncryption, GenerateKeyBeforePublicationAndRecoverFromChosenKey) {
     ASSERT_TRUE(key);
     EXPECT_EQ(crypto::decrypt_raw(published_ciphertext, *key).value(), plain);
     EXPECT_EQ(read_bounded_local_file(p.path("private.txt"), 128).value(), plain);
+
+    // Reusing a user-selected file key must publish independently encrypted
+    // bytes (fresh nonce), without changing the existing private key file.
+    const auto first_ciphertext = published_ciphertext;
+    EXPECT_EQ(utx::app::use_case::ContentCommand(cfg).execute({
+        "utx", "content", "publish", p.path("private.txt").string(),
+        "--wallet", p.path("wallet.json").string(),
+        "--encrypt", "--key-file", key_file.string()
+    }), 0);
+    EXPECT_NE(published_ciphertext, first_ciphertext);
+    EXPECT_EQ(crypto::decrypt_raw(published_ciphertext, *key).value(), plain);
+    EXPECT_EQ(read_bounded_local_file(key_file, 67, true).value(), *read_key);
+
     EXPECT_EQ(utx::app::use_case::ContentCommand(cfg).execute({
         "utx", "content", "publish", p.path("private.txt").string(),
         "--wallet", p.path("wallet.json").string(),
