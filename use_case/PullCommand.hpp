@@ -15,6 +15,7 @@
 #include "infrastructure/deploy_config/StagingManager.hpp"
 #include "infrastructure/download/ArtifactDownload.hpp"
 #include "infrastructure/download/GraphReconstruction.hpp"
+#include "infrastructure/download/RenderedSource.hpp"
 #include "infrastructure/download/PullComparison.hpp"
 #include "infrastructure/download/SafeDownload.hpp"
 #include "infrastructure/download/SafePull.hpp"
@@ -169,6 +170,15 @@ public:
                         continue;
                     }
                     remote_bytes = *artifact;
+                } else if (infrastructure::download::render_contract(target.kind)) {
+                    const auto rendered = infrastructure::download::fetch_rendered_source(
+                        ctx_.network_client.target, target.chain, target.kind);
+                    if (!rendered) {
+                        report(target.path, {infrastructure::download::PullAction::Error,
+                            rendered.error()});
+                        continue;
+                    }
+                    remote_bytes = *rendered;
                 } else {
                     infrastructure::chain::NetworkClient client{ctx_.network_client.target};
                     const auto graph = client.fetch_graph_state(target.chain);
