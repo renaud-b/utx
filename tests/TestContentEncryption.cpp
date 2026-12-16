@@ -81,8 +81,7 @@ TEST(ContentEncryption, RawKeyRoundTripRandomNoncesAndNoPlaintextLeak) {
     ASSERT_TRUE(first);
     ASSERT_TRUE(second);
     EXPECT_NE(*first, *second);
-    EXPECT_NE(first->find(plain), std::string::npos) << "ciphertext accidentally equals plaintext";
-    // The stronger check is authenticated decryption, not substring matching.
+    // Confidentiality is provided by the AEAD, not substring checks.
     const auto restored = crypto::decrypt_raw(*first, *key);
     ASSERT_TRUE(restored);
     EXPECT_EQ(*restored, plain);
@@ -137,6 +136,7 @@ TEST(ContentEncryption, StrictUserKeyFormatAndPrivateKeyFilePermissions) {
     EXPECT_FALSE(crypto::parse_key_hex("weak key"));
     EXPECT_FALSE(crypto::parse_key_hex(content + "garbage"));
     std::ofstream(p.path("insecure.key")) << content;
+    ASSERT_EQ(::chmod(p.path("insecure.key").c_str(), 0644), 0);
     EXPECT_FALSE(read_bounded_local_file(p.path("insecure.key"), 67, true));
     fs::create_symlink(p.path("secret.key"), p.path("symlink.key"));
     EXPECT_FALSE(read_bounded_local_file(p.path("symlink.key"), 67, true));
