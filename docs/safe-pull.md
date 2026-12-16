@@ -24,9 +24,13 @@ The preview is read-only. Running without `--dry-run` attempts only
 
 The CLI obtains the manifest chain ID from the local project config. A wallet is
 not required. It retrieves the remote deploy manifest, validates paths/chain IDs,
-then fetches the graph state for each structured target and reconstructs source
-with the same generators as `download`. Binary Artifacts use the existing
-`/render` + size/SHA-256 + manifest MD5 consistency checks.
+then downloads HTML, JavaScript, CSS, Markdown, Go and C++ source bytes from
+the node's `/render/{chain_id}`, requiring a matching chain projector and
+response Content-Type. JSON, Graph and Identity continue using local decoding
+of `/graph/{chain_id}`. Binary Artifacts retain their published-descriptor
+verification, with `/render` + size/SHA-256 + manifest MD5 checks. Source
+responses are streamed with a 64 MiB cap; unrecognized or missing render
+output fails closed.
 
 The output classifies targets as:
 
