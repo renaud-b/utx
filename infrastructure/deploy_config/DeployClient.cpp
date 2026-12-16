@@ -12,6 +12,7 @@
 #include "DeployClient.hpp"
 #include "ArtifactTransport.hpp"
 #include "ArtifactPlanVerifier.hpp"
+#include "ContentArtifactPlanVerifier.hpp"
 #include "common/Hash.hpp"
 #include "common/Logger.hpp"
 #include "common/ScopedTimer.hpp"
@@ -316,10 +317,10 @@ namespace utx::app::infrastructure::deploy {
             {"commit_message", req.commit_message},
             {"force_snapshot", req.force_snapshot}
         };
-        if (req.kind == "artifact") {
-            // Binary bytes are Base64 on HTTP only, never in the signing preimage.
+        if (req.kind == "artifact" || req.kind == "content-artifact") {
+            // Base64 is transport only; signatures cover decoded raw chunk bytes.
             body["content_b64"] = common::base64::encode(req.content);
-            body["mime"] = req.mime;
+            if (req.kind == "artifact") body["mime"] = req.mime;
         } else {
             body["content"] = req.content;
         }
@@ -651,6 +652,15 @@ namespace utx::app::infrastructure::deploy {
         if (req.kind == "artifact") {
             const auto verified = verify_artifact_plan(
                 plan, req.content, req.mime);
+            if (!verified) return std::unexpected(verified.error());
+        } else if (req.kind == "content-artifact") {
+            const auto commitment = content::commit_bytes(req.content);
+            if (!commitment) return std::unexpected(commitment.error());
+            if (req.chain_id != commitment->chain_id) {
+                return std::unexpected("Content artifact address does not match local bytes");
+            }
+            const auto verified = content::verify_content_plan(
+                plan, req.content, wallet.address, *commitment);
             if (!verified) return std::unexpected(verified.error());
         } else {
             // Binary plan entries are never valid for source deployments.
