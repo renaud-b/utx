@@ -1,5 +1,6 @@
 #pragma once
 
+#include <expected>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -214,6 +215,9 @@ private:
                 LOG_THIS_ERROR("Cannot encrypt content: {}", sealed.error());
                 return 1;
             }
+            // The source plaintext must not be left in a deallocated string
+            // buffer when replacing it with the encrypted envelope.
+            if (!bytes.empty()) sodium_memzero(bytes.data(), bytes.size());
             bytes = std::move(*sealed);
         }
 
