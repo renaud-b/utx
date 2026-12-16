@@ -570,7 +570,13 @@ Reads the selected node's chain configuration, public current-owner view, and ea
 ## Immutable Content Artifacts
 
 `utx content publish <file> [--wallet <path>] [--api-target <host:port>]`
-publishes a standalone, immutable Content Artifact. The CLI derives and checks
+publishes a standalone, immutable Content Artifact. Optional
+`--encrypt --generate-key [--key-out <file>]`,
+`--encrypt --key-file <file>` or
+`--encrypt --password` enables client-side XChaCha20-Poly1305 encryption.
+`utx content download ... --decrypt --key-file <file>` or
+`--decrypt --password` recovers the plaintext after content verification.
+The CLI derives and checks
 the deterministic `artifact-` chain ID and prepared transaction bytes before
 signing. `utx content download <artifact-id> --output <new-file>` retrieves
 `/render`, independently checks the Merkle content address, and writes a new
