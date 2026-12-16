@@ -5,7 +5,6 @@
 #include <memory>
 #include <optional>
 #include <ranges>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -15,19 +14,14 @@
 
 #include "domain/Types.hpp"
 #include "domain/graph/GraphElement.hpp"
-#include "infrastructure/languages/cpp/CppGenerator.hpp"
-#include "infrastructure/languages/css/CssGenerator.hpp"
-#include "infrastructure/languages/html/HtmlGenerator.hpp"
-#include "infrastructure/languages/go/GoGenerator.hpp"
-#include "infrastructure/languages/javascript/JsGenerator.hpp"
-#include "infrastructure/languages/markdown/MarkdownGenerator.hpp"
 
 namespace utx::app::infrastructure::download {
     namespace graph = utx::domain::graph;
     namespace app_domain = utx::app::domain;
 
-    // Shared, read-only decoding for both initial download and project pull.
-    // The node owns graph state; these helpers reconstruct source bytes locally.
+    // Shared graph decoding for manifests and types without a dedicated /render
+    // source contract (JSON, Graph, Identity). Source languages are rendered by
+    // the node and never need local CLI generators.
     class GraphReconstruction final {
     private:
         static bool is_numeric_name(const std::string& name) {
@@ -201,38 +195,13 @@ namespace utx::app::infrastructure::download {
             if (!root) return {};
 
             switch (kind) {
-                case app_domain::TargetKind::Html: {
-                    utx::infra::languages::html::HtmlGenerator gen;
-                    gen.visit(root);
-                    return gen.get_result();
-                }
-                case app_domain::TargetKind::Js: {
-                    utx::infra::languages::javascript::JsGenerator gen;
-                    std::ostringstream oss;
-                    gen.convert_node_to_js(*root, oss);
-                    return oss.str();
-                }
-                case app_domain::TargetKind::Css: {
-                    utx::infra::languages::css::CssGenerator gen;
-                    std::ostringstream oss;
-                    gen.convert_node_to_css(*root, oss);
-                    return oss.str();
-                }
-                case app_domain::TargetKind::Markdown: {
-                    utx::infra::languages::markdown::MarkdownGenerator gen;
-                    gen.visit(root);
-                    return gen.get_result();
-                }
-                case app_domain::TargetKind::Cpp: {
-                    utx::infra::languages::cpp::CppGenerator gen;
-                    gen.visit(root);
-                    return gen.get_result();
-                }
-                case app_domain::TargetKind::Go: {
-                    utx::infra::languages::go::GoGenerator gen;
-                    gen.visit(root);
-                    return gen.get_result();
-                }
+                case app_domain::TargetKind::Html:
+                case app_domain::TargetKind::Js:
+                case app_domain::TargetKind::Css:
+                case app_domain::TargetKind::Markdown:
+                case app_domain::TargetKind::Cpp:
+                case app_domain::TargetKind::Go:
+                    throw std::runtime_error("Source kind must be reconstructed by node /render");
                 case app_domain::TargetKind::Json:
                     return graph_element_to_json(*root).dump(4);
                 case app_domain::TargetKind::Artifact:
