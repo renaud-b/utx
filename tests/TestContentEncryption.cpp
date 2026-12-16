@@ -200,7 +200,7 @@ TEST(ContentEncryption, GenerateKeyBeforePublicationAndRecoverFromChosenKey) {
         EXPECT_EQ(j.at("kind"), "content-artifact");
         EXPECT_FALSE(j.contains("content"));
         published_ciphertext = utx::common::base64::decode(
-            j.at("content_b64").get<std::string>());
+            j.at("content_b64").template get<std::string>());
         EXPECT_NE(published_ciphertext, plain);
         response.set_content(
             already_published_plan(published_ciphertext, wallet.address).dump(),
