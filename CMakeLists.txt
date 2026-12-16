@@ -93,6 +93,7 @@ if (BUILD_TESTING)
             tests/TestStaging.cpp
             tests/TestPull.cpp
             tests/TestPullIntegration.cpp
+            infrastructure/languages/javascript/JsGenerator.cpp
             tests/TestResetCommand.cpp
             tests/TestLoginCommand.cpp
             infrastructure/deploy_config/DeployClient.cpp
