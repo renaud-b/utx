@@ -21,9 +21,8 @@
 
 namespace utx::app::use_case {
 
-// Preview the remote project against a tracked local checkout. Unlike a
-// download, pull must understand existing files and never implicitly replace
-// anything. This first step is intentionally read-only.
+// Reconcile a tracked checkout against its remote manifest. Only files with
+// a verified local baseline can be updated; local edits and staging are sacred.
 class PullCommand final : public AbstractCommand {
 public:
     explicit PullCommand(infrastructure::context::AppContext ctx)
@@ -36,8 +35,8 @@ public:
 
         for (std::size_t i = 2; i < args.size(); ++i) {
             if (args[i] == "--help" || args[i] == "-h") {
-                LOG_THIS_INFO("Usage: utx pull --dry-run [--api-target <host:port>]");
-                LOG_THIS_INFO("  --dry-run    : Compare local files against remote state without writing.");
+                LOG_THIS_INFO("Usage: utx pull [--dry-run] [--api-target <host:port>]");
+                LOG_THIS_INFO("  --dry-run    : Preview changes without writing (default: apply safe changes).");
                 LOG_THIS_INFO("  --api-target: Override the network API target for this invocation.");
                 return 0;
             }
@@ -57,10 +56,6 @@ public:
             }
         }
 
-        if (!dry_run) {
-            LOG_THIS_ERROR("Safe file updates are not implemented yet; use 'utx pull --dry-run'.");
-            return 1;
-        }
         if (ctx_.project_config.deploy_chain.empty()) {
             LOG_THIS_ERROR("Missing project deploy chain in .utx/config.json.");
             return 1;
@@ -102,8 +97,35 @@ public:
             return 1;
         }
 
-        LOG_THIS_INFO("🔍 Comparing {} remote target(s) against local project (dry run; no writes)",
-                      remote.targets.size());
+        std::optional<std::string> original_manifest;
+        if (!dry_run) {
+            const auto snapshot = infrastructure::download::read_local_file_nofollow(
+                ctx_.root, ".utx.deploy.json", true);
+            if (!snapshot || !snapshot->has_value()) {
+                LOG_THIS_ERROR("Cannot safely read local deploy manifest.");
+                return 1;
+            }
+            original_manifest = **snapshot;
+            try {
+                if (json::parse(*original_manifest).get<domain::DeployConfig>().targets.size() !=
+                    ctx_.deploy_config.targets.size()) {
+                    LOG_THIS_ERROR("Local manifest changed since project load.");
+                    return 1;
+                }
+            } catch (const std::exception&) {
+                LOG_THIS_ERROR("Cannot parse local deploy manifest.");
+                return 1;
+            }
+        }
+
+        LOG_THIS_INFO("🔍 Comparing {} remote target(s) against local project{}",
+                      remote.targets.size(), dry_run ? " (dry run; no writes)" : "");
+        struct PlannedWrite {
+            domain::DeployTarget remote;
+            std::optional<std::string> expected_local_bytes;
+            std::string remote_bytes;
+        };
+        std::vector<PlannedWrite> pending_writes;
         std::array<std::size_t, 6> counters{};
         auto report = [&](const std::string& path, infrastructure::download::PullDecision decision) {
             ++counters[static_cast<std::size_t>(decision.action)];
@@ -164,8 +186,27 @@ public:
                 continue;
             }
 
-            report(target.path, infrastructure::download::classify_pull_target(
-                local, target, staged, local_bytes, remote_bytes));
+            const auto decision = infrastructure::download::classify_pull_target(
+                local, target, staged, local_bytes, remote_bytes);
+            report(target.path, decision);
+            if (!dry_run && (decision.action == infrastructure::download::PullAction::Restore ||
+                             decision.action == infrastructure::download::PullAction::Update)) {
+                pending_writes.push_back(PlannedWrite{
+                    .remote = target,
+                    .expected_local_bytes = *local_bytes,
+                    .remote_bytes = std::move(remote_bytes)
+                });
+            } else if (!dry_run && decision.action == infrastructure::download::PullAction::UpToDate &&
+                       !staged && local) {
+                // In the byte-equivalent case, repair a stale local status baseline,
+                // but never alter explicit staging or the chain identity.
+                for (auto& tracked : ctx_.deploy_config.targets) {
+                    if (tracked.path == target.path) {
+                        tracked.last_synced_hash = common::md5_hex(**local_bytes);
+                        break;
+                    }
+                }
+            }
         }
 
         // A removed remote target requires an explicit human decision: a pull
@@ -178,18 +219,84 @@ public:
             }
         }
 
+        std::size_t applied = 0;
+        std::size_t write_errors = 0;
+        if (!dry_run) {
+            // Refuse to apply a plan based on an out-of-date local manifest.
+            const auto current_manifest = infrastructure::download::read_local_file_nofollow(
+                ctx_.root, ".utx.deploy.json", true);
+            if (!current_manifest || !current_manifest->has_value() ||
+                **current_manifest != *original_manifest) {
+                LOG_THIS_ERROR("Local manifest changed while fetching remote content; no updates applied.");
+                return 1;
+            }
+
+            for (const auto& change : pending_writes) {
+                // Another shell may have staged this path after the preview.
+                const auto latest_staging =
+                    infrastructure::deploy::StagingManager::load(ctx_.root);
+                if (!latest_staging ||
+                    std::ranges::find(*latest_staging, change.remote.path) != latest_staging->end()) {
+                    LOG_THIS_ERROR("[CONFLICT] {} — staging changed during pull",
+                                   change.remote.path);
+                    ++write_errors;
+                    continue;
+                }
+
+                const auto installed = infrastructure::download::install_pulled_file_if_unchanged(
+                    ctx_.root, change.remote.path,
+                    change.expected_local_bytes, change.remote_bytes);
+                if (!installed) {
+                    LOG_THIS_ERROR("[CONFLICT] {} — {}", change.remote.path, installed.error());
+                    ++write_errors;
+                    continue;
+                }
+
+                const auto new_hash = common::md5_hex(change.remote_bytes);
+                const auto existing = std::ranges::find_if(
+                    ctx_.deploy_config.targets,
+                    [&](const domain::DeployTarget& t) { return t.path == change.remote.path; });
+                if (existing != ctx_.deploy_config.targets.end()) {
+                    existing->last_synced_hash = new_hash;
+                } else {
+                    auto tracked = change.remote;
+                    tracked.last_synced_hash = new_hash;
+                    ctx_.deploy_config.targets.push_back(std::move(tracked));
+                }
+                ++applied;
+                LOG_THIS_INFO("  [APPLIED] {}", change.remote.path);
+            }
+
+            const auto updated_manifest = json(ctx_.deploy_config).dump(4);
+            if (updated_manifest != *original_manifest) {
+                const auto saved = infrastructure::download::install_pulled_file_if_unchanged(
+                    ctx_.root, ".utx.deploy.json", original_manifest, updated_manifest);
+                if (!saved) {
+                    LOG_THIS_ERROR("Some files may have been updated, but saving the manifest failed: {}",
+                                   saved.error());
+                    return 1;
+                }
+            }
+        }
+
         using infrastructure::download::PullAction;
         LOG_THIS_INFO(
             "Pull preview: {} current, {} to restore, {} to update, {} conflicts, "
-            "{} remote removals, {} errors. No files or metadata changed.",
+            "{} remote removals, {} errors.{}",
+
             counters[static_cast<std::size_t>(PullAction::UpToDate)],
             counters[static_cast<std::size_t>(PullAction::Restore)],
             counters[static_cast<std::size_t>(PullAction::Update)],
             counters[static_cast<std::size_t>(PullAction::Conflict)],
             counters[static_cast<std::size_t>(PullAction::RemoteRemoved)],
-            counters[static_cast<std::size_t>(PullAction::Error)]
+            counters[static_cast<std::size_t>(PullAction::Error)],
+            dry_run ? " No files or metadata changed." : ""
         );
-        return counters[static_cast<std::size_t>(PullAction::Error)] == 0 ? 0 : 1;
+        if (!dry_run) LOG_THIS_INFO("Applied {} safe update(s); {} write conflict(s). "
+                                    "Staging and private config were not modified.",
+                                    applied, write_errors);
+        return (counters[static_cast<std::size_t>(PullAction::Error)] == 0 &&
+                write_errors == 0) ? 0 : 1;
     }
 
 private:
