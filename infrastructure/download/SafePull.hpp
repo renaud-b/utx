@@ -26,9 +26,11 @@ namespace utx::app::infrastructure::download {
 // Missing files are distinct from inaccessible/unsafe destinations.
 inline std::expected<std::optional<std::string>, std::string>
 read_local_file_nofollow(const std::filesystem::path& root,
-                         const std::string& path) {
+                         const std::string& path,
+                         bool allow_local_manifest = false) {
     constexpr std::size_t kMaxLocalBytes = 64 * 1024 * 1024;
-    if (!safe_target_path(path))
+    if (!safe_target_path(path) &&
+        !(allow_local_manifest && path == ".utx.deploy.json"))
         return std::unexpected("unsafe local path");
 
     FileDescriptor directory(::open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
