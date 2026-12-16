@@ -34,7 +34,11 @@ verify_content_genesis(std::string_view encoded, const Commitment& commitment) {
 
         const auto j = nlohmann::json::from_msgpack(payload.begin(), payload.end());
         const auto roundtrip = nlohmann::json::to_msgpack(j);
-        if (!std::equal(roundtrip.begin(), roundtrip.end(), payload.begin(), payload.end()))
+        if (!(roundtrip.size() == payload.size() &&
+            std::equal(roundtrip.begin(), roundtrip.end(), payload.begin(),
+                [](std::uint8_t a, char b) {
+                    return a == static_cast<std::uint8_t>(b);
+                })))
             return std::unexpected("Noncanonical content artifact genesis MessagePack");
         if (!j.is_object() || j.size() != 4 ||
             j.at("projectors") != nlohmann::json::array({"ContentArtifactProjector"}) ||
@@ -90,7 +94,11 @@ verify_content_chunk(std::string_view payload, const Commitment& commitment,
                         }))
             return std::unexpected("Planned content chunk differs from local bytes");
         const auto canonical = nlohmann::json::to_msgpack(j);
-        if (!std::equal(canonical.begin(), canonical.end(), inner.begin(), inner.end()))
+        if (!(canonical.size() == inner.size() &&
+            std::equal(canonical.begin(), canonical.end(), inner.begin(),
+                [](std::uint8_t a, char b) {
+                    return a == static_cast<std::uint8_t>(b);
+                })))
             return std::unexpected("Noncanonical content chunk MessagePack");
         return static_cast<std::uint32_t>(ix);
     } catch (const std::exception&) {
