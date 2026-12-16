@@ -108,4 +108,41 @@ TEST_F(TempProject, SafeReaderDistinguishesMissingRegularAndSymlinks) {
     EXPECT_FALSE(read_local_file_nofollow(root, ".utx/config.json"));
 }
 
+
+TEST_F(TempProject, AtomicRestoreCreatesOnlyMissingFiles) {
+    ASSERT_TRUE(utx::app::infrastructure::download::install_pulled_file_if_unchanged(
+        root, "nested/page.txt", std::nullopt, "new"));
+    std::ifstream in(root / "nested/page.txt");
+    EXPECT_EQ(std::string(std::istreambuf_iterator<char>(in), {}), "new");
+    EXPECT_FALSE(utx::app::infrastructure::download::install_pulled_file_if_unchanged(
+        root, "nested/page.txt", std::nullopt, "overwrite"));
+    std::ifstream again(root / "nested/page.txt");
+    EXPECT_EQ(std::string(std::istreambuf_iterator<char>(again), {}), "new");
+}
+
+TEST_F(TempProject, AtomicUpdateRequiresExactOldBytesAndRejectsSymlinks) {
+    std::ofstream(root / "file") << "before";
+    ASSERT_TRUE(utx::app::infrastructure::download::install_pulled_file_if_unchanged(
+        root, "file", std::optional<std::string>{"before"}, "after"));
+    std::ifstream in(root / "file");
+    EXPECT_EQ(std::string(std::istreambuf_iterator<char>(in), {}), "after");
+    EXPECT_FALSE(utx::app::infrastructure::download::install_pulled_file_if_unchanged(
+        root, "file", std::optional<std::string>{"before"}, "clobber"));
+    fs::create_symlink(root / "file", root / "link");
+    EXPECT_FALSE(utx::app::infrastructure::download::install_pulled_file_if_unchanged(
+        root, "link", std::optional<std::string>{"after"}, "clobber"));
+    std::ifstream after(root / "file");
+    EXPECT_EQ(std::string(std::istreambuf_iterator<char>(after), {}), "after");
+}
+
+TEST_F(TempProject, AtomicUpdateAcceptsLocalManifestButNeverPrivateConfig) {
+    std::ofstream(root / ".utx.deploy.json") << "original";
+    ASSERT_TRUE(utx::app::infrastructure::download::install_pulled_file_if_unchanged(
+        root, ".utx.deploy.json", std::optional<std::string>{"original"}, "updated"));
+    EXPECT_FALSE(utx::app::infrastructure::download::install_pulled_file_if_unchanged(
+        root, ".utx/config.json", std::nullopt, "secret"));
+    std::ifstream in(root / ".utx.deploy.json");
+    EXPECT_EQ(std::string(std::istreambuf_iterator<char>(in), {}), "updated");
+}
+
 } // namespace
