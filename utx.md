@@ -528,8 +528,8 @@ What it does:
 - shows the manifest chain height, projectors, current OwnerProjector addresses, and public owner profiles,
 - asks for explicit confirmation before downloading any target files (unless `--yes`),
 - fetches each target chain referenced by the manifest,
-- restores each local file from the graph state,
-- saves `.utx/config.json` with the manifest chain id.
+- restores each local file from the node-rendered source, or decodes JSON/Graph state when required,
+- saves `.utx/config.json` with the manifest chain id and the hash of each actually restored file.
 
 With `--dry-run`, `utx download` still fetches and decodes the manifest plus each target chain, but it does not write any local files or config. It prints the owner preview without prompting, and does not require an empty directory. Without `--yes`, a non-interactive download is refused by default.
 
@@ -539,13 +539,17 @@ Restored file sizes and the total transferred size use readable IEC units (`B`, 
 
 Supported reconstruction strategies:
 
-- HTML: `HtmlGenerator`
-- JavaScript: `JsGenerator`
-- CSS: `CssGenerator`
-- Markdown: `MarkdownGenerator`
-- C++: `CppGenerator`
-- JSON: graph-to-JSON reconstruction
-- Graph / identity: raw graph JSON fallback
+- HTML, JavaScript, CSS, Markdown, Go, C++: `GET /render/{chain_id}` on the selected node,
+  with the expected projector, MIME type and a 64 MiB streamed limit
+- Binary Artifact: verified node `/render` output (published size/SHA-256 and manifest MD5)
+- JSON: graph-to-JSON reconstruction via `GET /graph/{chain_id}`
+- Graph / identity: raw graph JSON fallback via `GET /graph/{chain_id}`
+
+The CLI no longer needs local source-language generators. It records
+`last_synced_hash` for newly downloaded files from their **actual output
+bytes**, so that `utx status` reports a clean checkout even when server-side
+rendering normalizes formatting. This is a node-reported representation, not
+an independent consensus proof.
 
 If the local project is not initialized yet, `utx download` still works because it bootstraps the workspace directly from the network.
 
