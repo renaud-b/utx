@@ -17,6 +17,7 @@
 #include "use_case/InitCommand.hpp"
 #include "use_case/LoginCommand.hpp"
 #include "use_case/DownloadCommand.hpp"
+#include "use_case/PullCommand.hpp"
 #include "use_case/InspectCommand.hpp"
 #include "use_case/DeployCommand.hpp"
 #include "use_case/StatusCommand.hpp"
@@ -61,12 +62,30 @@ int main(int argc, char **argv) {
     }
 
     // Read-only commands work outside a project and without a configured wallet.
-    if (cmd == "download" || cmd == "inspect") {
+    if (cmd == "download" || cmd == "inspect" || cmd == "pull") {
         utx::app::infrastructure::context::AppContext ctx;
-        ctx.root = std::filesystem::current_path();
+        if (cmd == "pull") {
+            const auto root = utx::app::infrastructure::deploy::DeployConfigManager::
+                find_repo_root(std::filesystem::current_path());
+            if (!root) {
+                LOG_THIS_ERROR("❌ 'utx pull' requires an initialized Utopixia project.");
+                return 1;
+            }
+            ctx.root = *root;
+        } else {
+            ctx.root = std::filesystem::current_path();
+        }
 
         utx::app::infrastructure::deploy::DeployConfigManager dc_manager;
         ctx.project_config = dc_manager.load_local_config(ctx.root);
+        if (cmd == "pull") {
+            const auto config = dc_manager.load_deploy_config(ctx.root);
+            if (!config) {
+                LOG_THIS_ERROR("❌ Could not load local manifest: {}", config.error());
+                return 1;
+            }
+            ctx.deploy_config = *config;
+        }
         ctx.network_client = utx::app::infrastructure::chain::NetworkClient{
             ctx.project_config.api_target
         };
@@ -74,6 +93,7 @@ int main(int argc, char **argv) {
         ctx.project_label = utx::app::infrastructure::deploy::DeployConfigManager::project_label_from_root(ctx.root);
 
         if (cmd == "inspect") return utx::app::use_case::InspectCommand(std::move(ctx)).execute(args);
+        if (cmd == "pull") return utx::app::use_case::PullCommand(std::move(ctx)).execute(args);
         return utx::app::use_case::DownloadCommand(std::move(ctx)).execute(args);
     }
 
