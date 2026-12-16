@@ -35,6 +35,12 @@ For immutable binary content (no staging or project required):
 ```bash
 utx content publish photo.jpg --wallet wallet.json
 utx content download artifact-<digest> --output photo.jpg
+
+# Client-side encryption with a random local key or your own secret
+utx content publish secret.pdf --wallet wallet.json --encrypt --generate-key
+utx content publish secret.pdf --wallet wallet.json --encrypt --key-file ./my.key
+utx content publish secret.pdf --wallet wallet.json --encrypt --password
+utx content download artifact-<digest> --output secret.pdf --decrypt --key-file ./my.key
 ```
 
 See [docs/content-artifact-cli.md](./docs/content-artifact-cli.md) for the
