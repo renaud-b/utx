@@ -65,13 +65,18 @@ int main(int argc, char **argv) {
     // Immutable content operations are independent of project staging.
     // Downloads do not require a wallet; publish loads it only when needed.
     if (cmd == "content") {
-        utx::app::infrastructure::deploy::DeployConfigManager manager;
-        const auto repo_root =
-            utx::app::infrastructure::deploy::DeployConfigManager::
-                find_repo_root(std::filesystem::current_path());
-        const auto project = manager.load_local_config(
-            repo_root.value_or(std::filesystem::current_path()));
-        return utx::app::use_case::ContentCommand(project).execute(args);
+        try {
+            utx::app::infrastructure::deploy::DeployConfigManager manager;
+            const auto repo_root =
+                utx::app::infrastructure::deploy::DeployConfigManager::
+                    find_repo_root(std::filesystem::current_path());
+            const auto project = manager.load_local_config(
+                repo_root.value_or(std::filesystem::current_path()));
+            return utx::app::use_case::ContentCommand(project).execute(args);
+        } catch (const std::exception& e) {
+            LOG_THIS_ERROR("Content command failed: {}", e.what());
+            return 1;
+        }
     }
 
     // Read-only commands work outside a project and without a configured wallet.
