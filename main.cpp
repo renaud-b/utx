@@ -11,6 +11,7 @@
 #include "use_case/AddCommand.hpp"
 #include "use_case/ApiCommand.hpp"
 #include "use_case/ChainCommand.hpp"
+#include "use_case/ContentCommand.hpp"
 #include "use_case/GraphCommand.hpp"
 #include "use_case/IdentityCommand.hpp"
 #include "use_case/IgnoreCommand.hpp"
@@ -59,6 +60,18 @@ int main(int argc, char **argv) {
 
     if (cmd == "init") {
         return utx::app::use_case::InitCommand().execute(args);
+    }
+
+    // Immutable content operations are independent of project staging.
+    // Downloads do not require a wallet; publish loads it only when needed.
+    if (cmd == "content") {
+        utx::app::infrastructure::deploy::DeployConfigManager manager;
+        const auto repo_root =
+            utx::app::infrastructure::deploy::DeployConfigManager::
+                find_repo_root(std::filesystem::current_path());
+        const auto project = manager.load_local_config(
+            repo_root.value_or(std::filesystem::current_path()));
+        return utx::app::use_case::ContentCommand(project).execute(args);
     }
 
     // Read-only commands work outside a project and without a configured wallet.
