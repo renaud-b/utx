@@ -567,6 +567,21 @@ Reads the selected node's chain configuration, public current-owner view, and ea
 
 ---
 
+## Immutable Content Artifacts
+
+`utx content publish <file> [--wallet <path>] [--api-target <host:port>]`
+publishes a standalone, immutable Content Artifact. The CLI derives and checks
+the deterministic `artifact-` chain ID and prepared transaction bytes before
+signing. `utx content download <artifact-id> --output <new-file>` retrieves
+`/render`, independently checks the Merkle content address, and writes a new
+private output file without overwriting existing files.
+
+No project staging is involved and download requires no wallet. Content is
+public unless encrypted locally first. See
+[docs/content-artifact-cli.md](./docs/content-artifact-cli.md).
+
+---
+
 ## 17. Practical workflows
 
 ### A. Create a project and deploy a web page
