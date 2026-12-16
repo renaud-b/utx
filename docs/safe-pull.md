@@ -9,17 +9,18 @@
   local tracked checkout. It **must not overwrite local edits**, staging, or
   `.utx/config.json`.
 
-## Preview phase (this PR)
+## Preview and application
 
 Run in an initialized UTX project:
 
 ```bash
 utx pull --dry-run
-utx pull --dry-run --api-target 127.0.0.1:8080
+utx pull
+utx pull --api-target 127.0.0.1:8080
 ```
 
-This first phase is intentionally read-only; `utx pull` without `--dry-run`
-is rejected until safe updates are implemented.
+The preview is read-only. Running without `--dry-run` attempts only
+`RESTORE` and `UPDATE` operations; conflicts remain untouched.
 
 The CLI obtains the manifest chain ID from the local project config. A wallet is
 not required. It retrieves the remote deploy manifest, validates paths/chain IDs,
@@ -44,20 +45,38 @@ different canonical graph. The existing `last_synced_hash` is a *local byte*
 baseline, not a consensus state commitment, and may differ from generated
 remote bytes.
 
-Unmodified tracked files may be safely eligible for updates, but this phase
-does not apply them. Staged selections are preserved even when local and remote
-bytes match. Local tracked paths absent remotely are reported, never deleted.
-Untracked local files not mentioned by the remote manifest are left alone.
+Staged selections are preserved even when local and remote bytes match. Local
+tracked paths absent remotely are reported, never deleted. Untracked local
+files not mentioned by the remote manifest are left alone.
 
-No project files, versioned manifests or private configuration are written.
-The CLI rejects symlinks in existing local paths, including parent directories;
-missing files are distinguished from unreadable/unsafe entries. It reports a
-nonzero exit code for fetch/validation errors. Conflicts are reported without
-making preview itself fail.
+### Applying safe changes
 
-## Next phase
+`utx pull` first classifies *all* remote entries. Only `RESTORE` and
+`UPDATE` candidates are installed. Immediately before each installation,
+the CLI reloads staging and rechecks the local bytes. A temporary file in the
+destination directory is flushed and installed atomically. New files use
+exclusive hard-link creation; existing file updates use same-directory rename
+only after comparing the expected bytes and inode metadata. Directory symlinks
+are refused. This guards against normal concurrent edits, but like
+`safe-download` assumes there is no malicious writer racing the final
+metadata check and rename.
 
-Safe application will re-check each file immediately before any write, preserve
-conflicts, install downloads atomically, and update synchronization metadata
-without clearing staging or mutating private configuration. A separate PR will
-carry that write invariant. No deploy transactions are submitted by pull.
+On successful installation, the local versioned manifest records the target
+and MD5 of the **reconstructed downloaded bytes**. This may differ from the
+remote manifest's source-byte MD5 because generators can normalize formatting.
+The CLI uses that local baseline to keep `utx status` meaningful. It preserves
+other tracked entries, including targets absent in the remote manifest; it does
+not blindly replace the local manifest with the network's copy.
+
+The manifest is saved atomically, with a final unchanged-content check, only
+when its semantic contents actually changed. `.utx/staging.json` and
+`.utx/config.json` are never written. If a target is modified during the
+pull, that target is skipped. Independent safe targets may still succeed; the
+resulting partial application is reported. If persisting the manifest fails,
+updated files can remain and a subsequent pull can reconcile the local
+synchronization baseline. A pull never submits transactions.
+
+`--dry-run` performs no local writes and returns nonzero on fetch/validation
+errors. An applying pull returns nonzero for unresolved conflicts or write
+errors as well. This is a conservative byte-based synchronization model, not
+a three-way source merge or a global multi-chain snapshot.
