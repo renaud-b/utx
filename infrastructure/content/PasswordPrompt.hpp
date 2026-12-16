@@ -4,6 +4,8 @@
 #include <expected>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <sodium.h>
 
 #include <fcntl.h>
 #include <termios.h>
@@ -40,6 +42,12 @@ inline std::expected<std::string, std::string> prompt_secret(std::string_view pr
         return std::unexpected("Cannot prompt on terminal");
 
     std::string password;
+    struct WipeOnExit {
+        std::string& value;
+        ~WipeOnExit() {
+            if (!value.empty()) sodium_memzero(value.data(), value.size());
+        }
+    } wipe{password};
     while (true) {
         char c = 0;
         const auto n = ::read(fd, &c, 1);
@@ -52,7 +60,7 @@ inline std::expected<std::string, std::string> prompt_secret(std::string_view pr
     }
     const char newline = '\n';
     (void)::write(fd, &newline, 1);
-    return password;
+    return std::move(password);
 }
 
 } // namespace utx::app::infrastructure::content::crypto
