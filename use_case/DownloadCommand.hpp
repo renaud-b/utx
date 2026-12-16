@@ -28,13 +28,8 @@
 #include "infrastructure/download/SafeDownload.hpp"
 #include "infrastructure/download/ArtifactDownload.hpp"
 #include "infrastructure/download/GraphReconstruction.hpp"
+#include "infrastructure/download/RenderedSource.hpp"
 #include "infrastructure/inspection/ChainInspection.hpp"
-#include "infrastructure/languages/cpp/CppGenerator.hpp"
-#include "infrastructure/languages/css/CssGenerator.hpp"
-#include "infrastructure/languages/html/HtmlGenerator.hpp"
-#include "infrastructure/languages/go/GoGenerator.hpp"
-#include "infrastructure/languages/javascript/JsGenerator.hpp"
-#include "infrastructure/languages/markdown/MarkdownGenerator.hpp"
 
 namespace utx::app::use_case {
     namespace fs = std::filesystem;
@@ -183,6 +178,7 @@ namespace utx::app::use_case {
                 std::string chain;
                 std::string error;
                 std::size_t bytes{0};
+                std::string downloaded_hash;
             };
 
             std::vector<DownloadOutcome> outcomes(ctx_.deploy_config.targets.size());
@@ -250,6 +246,15 @@ namespace utx::app::use_case {
                                 return;
                             }
                             content = std::move(*bytes);
+                        } else if (infrastructure::download::render_contract(target.kind)) {
+                            auto rendered = infrastructure::download::fetch_rendered_source(
+                                ctx_.network_client.target, target.chain, target.kind);
+                            if (!rendered) {
+                                outcome.error = rendered.error();
+                                ++completed;
+                                return;
+                            }
+                            content = std::move(*rendered);
                         } else {
                             infrastructure::chain::NetworkClient local_client{ctx_.network_client.target};
                             auto file_graph = local_client.fetch_graph_state(target.chain);
@@ -258,9 +263,11 @@ namespace utx::app::use_case {
                                 ++completed;
                                 return;
                             }
-                            content = infrastructure::download::GraphReconstruction::render_target(file_graph->root(), target.kind);
+                            content = infrastructure::download::GraphReconstruction::render_target(
+                                file_graph->root(), target.kind);
                         }
                         outcome.bytes = content.size();
+                        outcome.downloaded_hash = common::md5_hex(content);
                         if (!dry_run) {
                             if (auto result = infrastructure::download::write_new_file(
                                     ctx_.root, target.path, content); !result)
@@ -290,7 +297,7 @@ namespace utx::app::use_case {
             size_t failed = 0;
             std::uint64_t restored_bytes = 0;
 
-            for (const auto& target : ctx_.deploy_config.targets) {
+            for (auto& target : ctx_.deploy_config.targets) {
                 const auto it = std::ranges::find_if(outcomes, [&](const auto& outcome) {
                     return outcome.path == target.path && outcome.chain == target.chain;
                 });
@@ -326,6 +333,10 @@ namespace utx::app::use_case {
                                   utx::common::human_readable_bytes(it->bytes),
                                   app_domain::color::reset);
                 } else {
+                    // The remote manifest hash describes the publisher's source
+                    // bytes. A generator may normalize formatting; a freshly
+                    // downloaded file must be CLEAN against its actual bytes.
+                    target.last_synced_hash = it->downloaded_hash;
                     LOG_THIS_INFO("{}✅ Downloaded {} ({}){}",
                                   app_domain::color::green,
                                   target.path,
