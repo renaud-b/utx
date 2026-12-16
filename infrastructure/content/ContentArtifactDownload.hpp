@@ -5,7 +5,7 @@
 
 #include <httplib.h>
 
-#include "ContentArtifactCommitment.hpp"
+#include "infrastructure/deploy_config/ContentArtifactCommitment.hpp"
 
 namespace utx::app::infrastructure::content {
 
