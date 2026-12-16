@@ -92,6 +92,7 @@ if (BUILD_TESTING)
             tests/TestDeployCommand.cpp
             tests/TestStaging.cpp
             tests/TestPull.cpp
+            tests/TestPullIntegration.cpp
             tests/TestResetCommand.cpp
             tests/TestLoginCommand.cpp
             infrastructure/deploy_config/DeployClient.cpp
