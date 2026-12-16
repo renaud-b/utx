@@ -200,6 +200,75 @@ TEST(ContentArtifact, VerifiedDownloadRejectsCorruptSourceAndNeverOverwrites) {
     EXPECT_FALSE(write_new_local_file(files.path("symlink"), bytes));
 }
 
+TEST(ContentArtifact, PublishesRealSignedChunksAndWaitsForFinalization) {
+    TempFiles files;
+    const auto input = files.path("secret.bin");
+    const std::string bytes("\\x00\\xff\\x80\\x61", 4);
+    ASSERT_TRUE(write_new_local_file(input, bytes));
+    const auto wallet = utx::infra::wallet::WalletHelper::generate_keypair();
+    const auto wallet_path = files.path("wallet.json");
+    ASSERT_TRUE(utx::infra::wallet::WalletHelper::save_to_file(wallet,
+        wallet_path.string()));
+
+    const auto expected = commit_bytes(bytes).value();
+    const auto plan = make_plan(bytes, wallet.address, "create");
+    std::atomic<int> prepare_count{0};
+    std::atomic<int> submit_count{0};
+
+    Node node;
+    node.server.Post("/api/deploy/prepare", [&](const auto& req, auto& response) {
+        const auto j = json::parse(req.body);
+        ++prepare_count;
+        EXPECT_EQ(j.at("kind"), "content-artifact");
+        EXPECT_EQ(j.at("chain_id"), expected.chain_id);
+        EXPECT_EQ(utx::common::base64::decode(
+            j.at("content_b64").template get<std::string>()), bytes);
+        response.set_content(plan.dump(), "application/json");
+    });
+    node.server.Post("/api/deploy/submit", [&](const auto& req, auto& response) {
+        const auto j = json::parse(req.body);
+        ++submit_count;
+        EXPECT_EQ(j.at("chain_id"), expected.chain_id);
+        const auto& txs = j.at("signed_transactions");
+        ASSERT_EQ(txs.size(), plan["transactions"].size());
+        for (std::size_t i = 0; i < txs.size(); ++i) {
+            const auto sent = signed_transaction_from_json(txs[i]);
+            const auto proposed = utx::app::infrastructure::deploy::
+                decode_planned_payload(plan["transactions"][i]);
+            ASSERT_TRUE(sent);
+            ASSERT_TRUE(proposed);
+            EXPECT_EQ(sent->sender.to_string(), wallet.address);
+            EXPECT_EQ(sent->receiver.to_string(), expected.chain_id);
+            EXPECT_EQ(sent->data, proposed->bytes);
+            EXPECT_EQ(txs[i].contains("data_b64"), i > 0);
+        }
+        json pending = json::array();
+        for (std::size_t i = 0; i < txs.size(); ++i)
+            pending.push_back("pending-" + std::to_string(i));
+        response.status = 202;
+        response.set_content(json{
+            {"status", "queued"}, {"pending_block_ids", pending}
+        }.dump(), "application/json");
+    });
+    node.server.Get(R"(/chain/(artifact-[0-9a-f]{64})/pending/(pending-[0-9]+))",
+        [&](const auto& req, auto& response) {
+            response.set_content(json{
+                {"id", req.matches[2].str()},
+                {"chain_address", expected.chain_id},
+                {"state", "Finalized"}
+            }.dump(), "application/json");
+        });
+    node.start();
+
+    utx::app::domain::ProjectConfig cfg;
+    cfg.api_target = node.url;
+    ASSERT_EQ(utx::app::use_case::ContentCommand(cfg).execute({
+        "utx", "content", "publish", input.string(), "--wallet", wallet_path.string()
+    }), 0);
+    EXPECT_EQ(prepare_count.load(), 1);
+    EXPECT_EQ(submit_count.load(), 1);
+}
+
 TEST(ContentArtifact, PrepareUsesCanonicalBinaryTransportAndRejectsBadPlan) {
     const auto bytes = std::string("\x00\xff\x80\x61", 4);
     const auto commitment = commit_bytes(bytes).value();
