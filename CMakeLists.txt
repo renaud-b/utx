@@ -85,6 +85,7 @@ if (BUILD_TESTING)
 
     add_executable(utx_tests
             tests/TestArtifactDeploy.cpp
+            tests/TestContentArtifact.cpp
             tests/TestSafeDownload.cpp
             tests/TestChainInspection.cpp
             tests/TestDeployClient.cpp
