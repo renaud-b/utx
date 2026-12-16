@@ -307,6 +307,18 @@ The manifest still understands the legacy `genesis_labels` field for backward co
 
 ---
 
+## Safe pull preview
+
+`utx pull --dry-run` compares the current tracked project against its remote
+manifest and reconstructed files, without modifying local files, staging or
+configuration. It reports UP-TO-DATE, RESTORE, UPDATE, CONFLICT,
+REMOTE-REMOVED and ERROR. A local byte comparison is not a proof of semantic
+graph equivalence. Actual pull writes are intentionally not implemented yet.
+
+See [docs/safe-pull.md](./docs/safe-pull.md).
+
+---
+
 ## 9. Ignore rules
 
 Utopixia’s CLI has two layers of ignore behavior:
