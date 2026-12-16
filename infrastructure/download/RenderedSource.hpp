@@ -48,7 +48,7 @@ inline bool is_http_render_projector(std::string_view projector) {
 // Accept a charset parameter (e.g. "text/html; charset=utf-8"), but not an
 // unrelated media type or an HTML error page masquerading as source content.
 inline std::string normalized_content_type(std::string mime) {
-    mime.erase(mime.find(';'));
+    if (const auto sep = mime.find(';'); sep != std::string::npos) mime.erase(sep);
     auto begin = mime.find_first_not_of(" \t");
     if (begin == std::string::npos) return {};
     auto end = mime.find_last_not_of(" \t");
@@ -57,6 +57,16 @@ inline std::string normalized_content_type(std::string mime) {
         return static_cast<char>(std::tolower(ch));
     });
     return mime;
+}
+
+
+// A bounded receiver is shared by the config and source reads. The cap is
+// enforced while streaming, before an untrusted body can be buffered.
+inline bool append_bounded(std::string& dst, const char* bytes,
+                           std::size_t length, std::size_t maximum) {
+    if (dst.size() > maximum || length > maximum - dst.size()) return false;
+    dst.append(bytes, length);
+    return true;
 }
 
 // Rendered source is node-reported output, not a proof of canonical history.
@@ -79,9 +89,7 @@ inline std::expected<std::string, std::string> fetch_rendered_source(
     std::string config_bytes;
     const auto config_response = client.Get("/chain/" + chain + "/config",
         [&](const char* chunk, std::size_t length) {
-            if (length > kMaxConfigBytes - config_bytes.size()) return false;
-            config_bytes.append(chunk, length);
-            return true;
+            return append_bounded(config_bytes, chunk, length, kMaxConfigBytes);
         });
     if (!config_response || config_response->status != 200)
         return std::unexpected("Chain configuration unavailable or oversized");
@@ -111,9 +119,7 @@ inline std::expected<std::string, std::string> fetch_rendered_source(
     std::string bytes;
     const auto response = client.Get("/render/" + chain,
         [&](const char* chunk, std::size_t length) {
-            if (length > kMaxSourceBytes - bytes.size()) return false;
-            bytes.append(chunk, length);
-            return true;
+            return append_bounded(bytes, chunk, length, kMaxSourceBytes);
         });
     if (!response || response->status != 200)
         return std::unexpected("Source render unavailable or exceeded the 64 MiB limit");
