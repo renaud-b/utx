@@ -107,8 +107,8 @@ public:
             }
             original_manifest = **snapshot;
             try {
-                if (json::parse(*original_manifest).get<domain::DeployConfig>().targets.size() !=
-                    ctx_.deploy_config.targets.size()) {
+                if (json(json::parse(*original_manifest).get<domain::DeployConfig>()) !=
+                    json(ctx_.deploy_config)) {
                     LOG_THIS_ERROR("Local manifest changed since project load.");
                     return 1;
                 }
@@ -267,8 +267,9 @@ public:
                 LOG_THIS_INFO("  [APPLIED] {}", change.remote.path);
             }
 
-            const auto updated_manifest = json(ctx_.deploy_config).dump(4);
-            if (updated_manifest != *original_manifest) {
+            const auto updated_config = json(ctx_.deploy_config);
+            if (updated_config != json::parse(*original_manifest)) {
+                const auto updated_manifest = updated_config.dump(4);
                 const auto saved = infrastructure::download::install_pulled_file_if_unchanged(
                     ctx_.root, ".utx.deploy.json", original_manifest, updated_manifest);
                 if (!saved) {
@@ -281,7 +282,7 @@ public:
 
         using infrastructure::download::PullAction;
         LOG_THIS_INFO(
-            "Pull preview: {} current, {} to restore, {} to update, {} conflicts, "
+            "Pull: {} current, {} to restore, {} to update, {} conflicts, "
             "{} remote removals, {} errors.{}",
 
             counters[static_cast<std::size_t>(PullAction::UpToDate)],
@@ -296,6 +297,7 @@ public:
                                     "Staging and private config were not modified.",
                                     applied, write_errors);
         return (counters[static_cast<std::size_t>(PullAction::Error)] == 0 &&
+                (dry_run || counters[static_cast<std::size_t>(PullAction::Conflict)] == 0) &&
                 write_errors == 0) ? 0 : 1;
     }
 
